@@ -1,0 +1,191 @@
+"use server";
+
+import { createClient } from "@/lib/supabase/server";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+
+export type ActionState = { error: string | null; success?: boolean };
+
+export async function createGroup(
+  prevState: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return { error: "Authentication required" };
+  }
+
+  const name = formData.get("name")?.toString().trim();
+  const displayName = formData.get("display_name")?.toString().trim() || "Member";
+
+  if (!name) {
+    return { error: "Group name is required" };
+  }
+
+  // Generate a random 6-character uppercase invite code
+  const inviteCode = Math.random().toString(36).substring(2, 8).toUpperCase();
+
+  // 1. Insert group
+  const { data: groupData, error: groupError } = await supabase
+    .from("groups")
+    .insert({
+      name,
+      invite_code: inviteCode,
+      created_by: user.id,
+    })
+    .select("id")
+    .single();
+
+  if (groupError || !groupData) {
+    return { error: groupError?.message || "Failed to create group" };
+  }
+
+  const { error: memberError } = await supabase.from("group_members").insert({
+    group_id: groupData.id,
+    user_id: user.id,
+    display_name: displayName,
+  });
+
+  if (memberError) {
+    return { error: memberError.message };
+  }
+
+  revalidatePath("/protected");
+  redirect(`/protected/groups/${groupData.id}`);
+}
+
+export async function joinGroup(
+  prevState: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return { error: "Authentication required" };
+  }
+
+  const inviteCode = formData.get("invite_code")?.toString().trim().toUpperCase();
+  const displayName = formData.get("display_name")?.toString().trim() || "Member";
+
+  if (!inviteCode) {
+    return { error: "Invite code is required" };
+  }
+
+  // 1. Find group by invite code
+  const { data: groupData, error: groupError } = await supabase
+    .from("groups")
+    .select("id")
+    .eq("invite_code", inviteCode)
+    .single();
+
+  if (groupError || !groupData) {
+    return { error: "Group not found with that invite code" };
+  }
+
+  // 2. Check if already a member
+  const { data: existingMember } = await supabase
+    .from("group_members")
+    .select("group_id")
+    .eq("group_id", groupData.id)
+    .eq("user_id", user.id)
+    .single();
+
+  if (!existingMember) {
+    // Insert membership
+    const { error: memberError } = await supabase.from("group_members").insert({
+      group_id: groupData.id,
+      user_id: user.id,
+      display_name: displayName,
+    });
+
+    if (memberError) {
+      return { error: memberError.message };
+    }
+  }
+
+  revalidatePath("/protected");
+  redirect(`/protected/groups/${groupData.id}`);
+}
+
+export async function addExpense(
+  prevState: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return { error: "Authentication required" };
+  }
+
+  const groupId = formData.get("group_id")?.toString().trim();
+  const description = formData.get("description")?.toString().trim();
+  const amountStr = formData.get("amount")?.toString().trim();
+  const paidBy = formData.get("paid_by")?.toString().trim();
+
+  if (!groupId || !description || !amountStr || !paidBy) {
+    return { error: "All fields are required" };
+  }
+
+  const amountFloat = parseFloat(amountStr);
+  if (isNaN(amountFloat) || amountFloat <= 0) {
+    return { error: "Invalid amount" };
+  }
+
+  const amountCents = Math.round(amountFloat * 100);
+
+  const { error } = await supabase.from("expenses").insert({
+    group_id: groupId,
+    paid_by: paidBy,
+    amount_cents: amountCents,
+    description,
+    created_by: user.id,
+  });
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  revalidatePath(`/protected/groups/${groupId}`);
+  return { success: true, error: null };
+}
+
+export async function deleteExpense(formData: FormData) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return;
+  }
+
+  const groupId = formData.get("group_id")?.toString().trim();
+  const expenseId = formData.get("expense_id")?.toString().trim();
+
+  const { error } = await supabase
+    .from("expenses")
+    .delete()
+    .eq("id", expenseId)
+    .eq("group_id", groupId);
+
+  if (error) {
+    console.error(error);
+    return;
+  }
+
+  revalidatePath(`/protected/groups/${groupId}`);
+}

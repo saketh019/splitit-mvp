@@ -1,43 +1,105 @@
+export const instant = false;
+
 import { redirect } from "next/navigation";
-
 import { createClient } from "@/lib/supabase/server";
-import { InfoIcon } from "lucide-react";
-import { FetchDataSteps } from "@/components/tutorial/fetch-data-steps";
-import { Suspense } from "react";
+import { CreateGroupForm } from "@/components/groups/create-group-form";
+import { JoinGroupForm } from "@/components/groups/join-group-form";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import Link from "next/link";
+import { Users } from "lucide-react";
 
-async function UserDetails() {
+export default async function ProtectedPage() {
   const supabase = await createClient();
-  const { data, error } = await supabase.auth.getClaims();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
 
-  if (error || !data?.claims) {
+  if (authError || !user) {
     redirect("/auth/login");
   }
 
-  return JSON.stringify(data.claims, null, 2);
-}
+  // Fetch groups where the current user is a member
+  const { data: memberships, error: memberError } = await supabase
+    .from("group_members")
+    .select("group_id")
+    .eq("user_id", user.id);
 
-export default function ProtectedPage() {
+  let groups: {
+    id: string;
+    name: string;
+    invite_code: string;
+  }[] = [];
+  if (!memberError && memberships && memberships.length > 0) {
+    const groupIds = memberships.map((m) => m.group_id);
+    const { data: groupsData } = await supabase
+      .from("groups")
+      .select("*")
+      .in("id", groupIds)
+      .order("created_at", { ascending: false });
+
+    if (groupsData) {
+      groups = groupsData;
+    }
+  }
+
   return (
-    <div className="flex-1 w-full flex flex-col gap-12">
-      <div className="w-full">
-        <div className="bg-accent text-sm p-3 px-5 rounded-md text-foreground flex gap-3 items-center">
-          <InfoIcon size="16" strokeWidth={2} />
-          This is a protected page that you can only see as an authenticated
-          user
-        </div>
+    <div className="flex-1 w-full max-w-4xl mx-auto flex flex-col gap-8 p-4">
+      <div className="flex flex-col gap-2">
+        <h1 className="text-3xl font-bold tracking-tight">Your Groups</h1>
+        <p className="text-muted-foreground">
+          Create or join a group to start tracking shared trip and flatmate expenses.
+        </p>
       </div>
-      <div className="flex flex-col gap-2 items-start">
-        <h2 className="font-bold text-2xl mb-4">Your user details</h2>
-        <pre className="text-xs font-mono p-3 rounded border max-h-32 overflow-auto">
-          <Suspense>
-            <UserDetails />
-          </Suspense>
-        </pre>
+
+      <div className="grid md:grid-cols-2 gap-6">
+        <Card>
+          <CardHeader>
+            <CardTitle>Create a Group</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <CreateGroupForm />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Join a Group</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <JoinGroupForm />
+          </CardContent>
+        </Card>
       </div>
-      <div>
-        <h2 className="font-bold text-2xl mb-4">Next steps</h2>
-        <FetchDataSteps />
+
+      <div className="mt-8">
+        <h2 className="text-xl font-semibold mb-4 flex items-center gap-2">
+          <Users className="w-5 h-5" /> Active Groups ({groups.length})
+        </h2>
+        {groups.length === 0 ? (
+          <Card className="p-8 text-center text-muted-foreground">
+            You have not joined any groups yet. Create or join one above!
+          </Card>
+        ) : (
+          <div className="grid sm:grid-cols-2 gap-4">
+            {groups.map((group) => (
+              <Link key={group.id} href={`/protected/groups/${group.id}`}>
+                <Card className="hover:bg-accent/50 transition cursor-pointer h-full">
+                  <CardHeader>
+                    <CardTitle className="text-lg">{group.name}</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-xs text-muted-foreground font-mono">
+                      Invite Code: {group.invite_code}
+                    </p>
+                  </CardContent>
+                </Card>
+              </Link>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
 }
+
