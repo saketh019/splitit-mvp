@@ -31,8 +31,9 @@ export default function ScanPayPage() {
   const [selectedGroupId, setSelectedGroupId] = useState<string>("");
   const [members, setMembers] = useState<Member[]>([]);
   const [totalAmount, setTotalAmount] = useState<string>("");
-  const [settleNow, setSettleNow] = useState<boolean>(true);
-  const [evenSplit, setEvenSplit] = useState<boolean>(false);
+  const [description, setDescription] = useState<string>("Scan & Pay");
+  const [splitLater, setSplitLater] = useState<boolean>(false);
+  const [evenSplit, setEvenSplit] = useState<boolean>(true);
   const [balanceInfo, setBalanceInfo] = useState<string | null>(null);
 
   useEffect(() => {
@@ -136,21 +137,44 @@ export default function ScanPayPage() {
       return;
     }
 
-    if (settleNow) {
-      const res = await deductFunds(selectedGroupId, totalCents);
-      if (res.error) {
-        alert(res.error);
-        return;
-      }
-      alert(`Payment successful! ${formatINR(totalCents)} deducted from your wallet.`);
-      router.push("/protected");
-    } else {
-      alert("Expense saved! Balances updated.");
-      router.push("/protected");
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+      alert("Authentication required");
+      return;
     }
+
+    const res = await deductFunds(selectedGroupId, totalCents);
+    if (res.error) {
+      alert(res.error);
+      return;
+    }
+
+    const statusTag = splitLater ? "[Pending]" : "[Settled]";
+    const finalDesc = `${description.trim() || "Scan & Pay"} ${statusTag}`;
+
+    const { error: expenseError } = await supabase.from("expenses").insert({
+      group_id: selectedGroupId,
+      paid_by: user.id,
+      amount_cents: totalCents,
+      description: finalDesc,
+      created_by: user.id,
+    });
+
+    if (expenseError) {
+      alert(expenseError.message);
+      return;
+    }
+
+    alert(
+      splitLater
+        ? `Payment processed from wallet! Recorded as Pending (${formatINR(totalCents)}).`
+        : `Payment successful! Settled immediately (${formatINR(totalCents)}).`,
+    );
+    router.push("/protected");
   };
 
-  const actionLabel = settleNow ? "Confirm Payment" : "Save Expense";
+  const actionLabel = "Confirm Payment";
 
   return (
     <div className="flex-1 w-full flex flex-col gap-6">
@@ -185,6 +209,20 @@ export default function ScanPayPage() {
 
       <Card>
         <CardHeader>
+          <CardTitle>Description</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <Input
+            type="text"
+            placeholder="e.g., Dinner, Groceries"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
           <CardTitle>Total Amount</CardTitle>
         </CardHeader>
         <CardContent>
@@ -204,8 +242,7 @@ export default function ScanPayPage() {
           <CardTitle>Settlement</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-4 p-4">
-          <Toggle label="Pay Now" value={settleNow} onChange={setSettleNow} />
-          <Toggle label="Split Later" value={!settleNow} onChange={(v) => setSettleNow(!v)} />
+          <Toggle label="Split Later" value={splitLater} onChange={setSplitLater} />
         </CardContent>
       </Card>
 
@@ -215,7 +252,6 @@ export default function ScanPayPage() {
         </CardHeader>
         <CardContent className="flex flex-col gap-4 p-4">
           <Toggle label="Even Split" value={evenSplit} onChange={setEvenSplit} />
-          <Toggle label="Uneven Split" value={!evenSplit} onChange={(v) => setEvenSplit(!v)} />
         </CardContent>
       </Card>
 

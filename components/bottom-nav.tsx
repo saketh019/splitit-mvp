@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Users, QrCode, Calculator } from "lucide-react";
+import { Users, QrCode, Calculator, History } from "lucide-react";
 
 const tabs = [
   { label: "Groups", href: "/protected", icon: Users },
   { label: "Scan", href: "/protected/scan", icon: QrCode },
   { label: "Calc", href: "/protected/calculator", icon: Calculator },
+  { label: "History", href: "/protected/history", icon: History },
 ];
 
 export function BottomNav() {
