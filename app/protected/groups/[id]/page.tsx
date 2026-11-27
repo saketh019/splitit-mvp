@@ -5,7 +5,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { calculateSettlements } from "@/lib/settlements";
 import { AddExpenseForm } from "@/components/groups/add-expense-form";
-import { deleteExpense, addFunds } from "@/app/protected/groups/actions";
+import { deleteExpense, addFunds, settleDebt } from "@/app/protected/groups/actions";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Users, ArrowLeft, Receipt, Wallet } from "lucide-react";
 
@@ -59,6 +59,7 @@ export default async function GroupDetailPage({
     amount_cents: number;
     description: string;
     created_by: string;
+    status?: string;
   }[];
 
   const transfers = calculateSettlements(memberList, expenseList);
@@ -222,27 +223,75 @@ export default async function GroupDetailPage({
 
       <Card>
         <CardHeader>
-          <CardTitle>Who owes whom</CardTitle>
+          <CardTitle>Who owes whom (Pending & Settlements)</CardTitle>
         </CardHeader>
-        <CardContent>
-          {transfers.length === 0 ? (
-            <p className="text-muted-foreground">All settled up - no transfers needed.</p>
-          ) : (
-            <ul className="flex flex-col gap-2">
-              {transfers.map((transfer, index) => (
-                <li
-                  key={index}
-                  className="flex items-center justify-between rounded-md border p-3"
-                >
-                  <p>
-                    <span className="font-medium">{transfer.from}</span> owes{" "}
-                    <span className="font-medium">{transfer.to}</span>
-                  </p>
-                  <p className="font-semibold">{formatAmount(transfer.amount_cents)}</p>
-                </li>
-              ))}
-            </ul>
+        <CardContent className="flex flex-col gap-4">
+          {/* Pending Split Later Expenses */}
+          {expenseList.filter((e) => e.status === "pending" || e.description?.includes("[Pending]")).length > 0 && (
+            <div className="flex flex-col gap-2">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Pending Split Later</h4>
+              <ul className="flex flex-col gap-2">
+                {expenseList
+                  .filter((e) => e.status === "pending" || e.description?.includes("[Pending]"))
+                  .map((expense) => {
+                    const payerName = getDisplayName(expense.paid_by);
+                    const shareCents = Math.round(expense.amount_cents / memberList.length);
+                    return memberList
+                      .filter((m) => m.user_id !== expense.paid_by)
+                      .map((debtor) => (
+                        <li
+                          key={`${expense.id}-${debtor.user_id}`}
+                          className="flex items-center justify-between rounded-md border p-3 bg-amber-500/5 border-amber-500/20"
+                        >
+                          <div className="flex flex-col">
+                            <span className="text-sm font-medium">
+                              {debtor.display_name} owes {payerName}
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                              For: {expense.description?.replace("[Pending]", "").trim()} ({formatINR(shareCents)})
+                            </span>
+                          </div>
+                          <form
+                            action={async () => {
+                              "use server";
+                              await settleDebt(expense.id, debtor.user_id, id);
+                            }}
+                          >
+                            <button
+                              type="submit"
+                              className="inline-flex items-center justify-center rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground shadow hover:bg-primary/90"
+                            >
+                              Settle Up
+                            </button>
+                          </form>
+                        </li>
+                      ));
+                  })}
+              </ul>
+            </div>
           )}
+
+          <div className="flex flex-col gap-2">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Overall Balances</h4>
+            {transfers.length === 0 ? (
+              <p className="text-muted-foreground text-sm">All settled up - no transfers needed.</p>
+            ) : (
+              <ul className="flex flex-col gap-2">
+                {transfers.map((transfer, index) => (
+                  <li
+                    key={index}
+                    className="flex items-center justify-between rounded-md border p-3"
+                  >
+                    <p className="text-sm">
+                      <span className="font-medium">{transfer.from}</span> owes{" "}
+                      <span className="font-medium">{transfer.to}</span>
+                    </p>
+                    <p className="font-semibold text-sm">{formatAmount(transfer.amount_cents)}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </CardContent>
       </Card>
     </div>

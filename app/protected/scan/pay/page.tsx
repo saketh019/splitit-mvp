@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { deductFunds } from "@/app/protected/groups/actions";
+import { deductFunds, createSplitLaterExpense } from "@/app/protected/groups/actions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -144,34 +144,43 @@ export default function ScanPayPage() {
       return;
     }
 
-    const res = await deductFunds(selectedGroupId, totalCents);
-    if (res.error) {
-      alert(res.error);
-      return;
+    if (splitLater) {
+      const formData = new FormData();
+      formData.append("group_id", selectedGroupId);
+      formData.append("description", description);
+      formData.append("amount", totalAmount);
+
+      const res = await createSplitLaterExpense(formData);
+      if (res.error) {
+        alert(res.error);
+        return;
+      }
+      alert(`Payment processed from your wallet! Recorded as Pending (${formatINR(totalCents)}).`);
+      router.push("/protected");
+    } else {
+      const res = await deductFunds(selectedGroupId, totalCents);
+      if (res.error) {
+        alert(res.error);
+        return;
+      }
+
+      const { error: expenseError } = await supabase.from("expenses").insert({
+        group_id: selectedGroupId,
+        paid_by: user.id,
+        amount_cents: totalCents,
+        description: `${description.trim() || "Scan & Pay"} [Settled]`,
+        created_by: user.id,
+        status: "settled",
+      });
+
+      if (expenseError) {
+        alert(expenseError.message);
+        return;
+      }
+
+      alert(`Payment successful! Settled immediately (${formatINR(totalCents)}).`);
+      router.push("/protected");
     }
-
-    const statusTag = splitLater ? "[Pending]" : "[Settled]";
-    const finalDesc = `${description.trim() || "Scan & Pay"} ${statusTag}`;
-
-    const { error: expenseError } = await supabase.from("expenses").insert({
-      group_id: selectedGroupId,
-      paid_by: user.id,
-      amount_cents: totalCents,
-      description: finalDesc,
-      created_by: user.id,
-    });
-
-    if (expenseError) {
-      alert(expenseError.message);
-      return;
-    }
-
-    alert(
-      splitLater
-        ? `Payment processed from wallet! Recorded as Pending (${formatINR(totalCents)}).`
-        : `Payment successful! Settled immediately (${formatINR(totalCents)}).`,
-    );
-    router.push("/protected");
   };
 
   const actionLabel = "Confirm Payment";

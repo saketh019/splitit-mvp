@@ -2,6 +2,7 @@ export const instant = false;
 
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { settleDebt } from "@/app/protected/groups/actions";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { History, Receipt } from "lucide-react";
@@ -34,6 +35,8 @@ export default async function HistoryPage() {
   });
 
   let expenses: any[] = [];
+  let memberCounts = new Map<string, number>();
+
   if (groupIds.length > 0) {
     const { data: expensesData } = await supabase
       .from("expenses")
@@ -42,6 +45,15 @@ export default async function HistoryPage() {
       .order("created_at", { ascending: false });
 
     expenses = expensesData ?? [];
+
+    const { data: allMembers } = await supabase
+      .from("group_members")
+      .select("group_id, user_id")
+      .in("group_id", groupIds);
+
+    (allMembers ?? []).forEach((m: any) => {
+      memberCounts.set(m.group_id, (memberCounts.get(m.group_id) ?? 0) + 1);
+    });
   }
 
   const formatINR = (cents: number) => {
@@ -98,21 +110,40 @@ export default async function HistoryPage() {
                       <span className="font-semibold">{cleanDesc || "Expense"}</span>
                       <span className="text-xs text-muted-foreground">
                         {groupName} · {formatDate(expense.created_at)}
+                        {isPending && expense.paid_by === user.id && " (You paid - waiting for settlement)"}
+                        {isPending && expense.paid_by !== user.id && ` (You owe share: ${formatINR(Math.round(expense.amount_cents / (memberCounts.get(expense.group_id) || 1)))})`}
                       </span>
                     </div>
                   </div>
-                  <div className="flex flex-col items-end gap-1.5">
+                  <div className="flex flex-col items-end gap-2">
                     <span className="font-bold">{formatINR(expense.amount_cents)}</span>
-                    <Badge
-                      variant={isPending ? "outline" : "default"}
-                      className={
-                        isPending
-                          ? "border-amber-500 text-amber-500 bg-amber-500/10 text-[10px]"
-                          : "bg-green-500/10 text-green-600 border-transparent text-[10px]"
-                      }
-                    >
-                      {isPending ? "Pending" : "Settled"}
-                    </Badge>
+                    <div className="flex items-center gap-2">
+                      <Badge
+                        variant={isPending ? "outline" : "default"}
+                        className={
+                          isPending
+                            ? "border-amber-500 text-amber-500 bg-amber-500/10 text-[10px]"
+                            : "bg-green-500/10 text-green-600 border-transparent text-[10px]"
+                        }
+                      >
+                        {isPending ? "Pending" : "Settled"}
+                      </Badge>
+                      {isPending && expense.paid_by !== user.id && (
+                        <form
+                          action={async () => {
+                            "use server";
+                            await settleDebt(expense.id, user.id, expense.group_id);
+                          }}
+                        >
+                          <button
+                            type="submit"
+                            className="inline-flex items-center justify-center rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground shadow hover:bg-primary/90"
+                          >
+                            Settle Up
+                          </button>
+                        </form>
+                      )}
+                    </div>
                   </div>
                 </CardContent>
               </Card>

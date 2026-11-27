@@ -264,6 +264,133 @@ export async function deductFunds(
   revalidatePath(`/protected/groups/${groupId}`);
   return { success: true };
 }
+export async function createSplitLaterExpense(formData: FormData): Promise<{ success?: boolean; error?: string }> {
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return { error: "Authentication required" };
+  }
+
+  const groupId = formData.get("group_id")?.toString().trim();
+  const description = formData.get("description")?.toString().trim() || "Scan & Pay";
+  const amountStr = formData.get("amount")?.toString().trim();
+
+  if (!groupId || !amountStr) {
+    return { error: "Group ID and amount are required" };
+  }
+
+  const totalCents = Math.round(parseFloat(amountStr) * 100);
+  if (totalCents <= 0) {
+    return { error: "Invalid amount" };
+  }
+
+  const { data: memberData, error: memberErr } = await supabase
+    .from("group_members")
+    .select("wallet_balance_cents, display_name")
+    .eq("group_id", groupId)
+    .eq("user_id", user.id)
+    .single();
+
+  if (memberErr || !memberData) {
+    return { error: "Membership not found" };
+  }
+
+  const currentBalance = memberData.wallet_balance_cents ?? 0;
+  if (currentBalance < totalCents) {
+    return { error: "Insufficient funds in your personal wallet" };
+  }
+
+  const { error: updateErr } = await supabase
+    .from("group_members")
+    .update({ wallet_balance_cents: currentBalance - totalCents })
+    .eq("group_id", groupId)
+    .eq("user_id", user.id);
+
+  if (updateErr) {
+    return { error: updateErr.message };
+  }
+
+  const { error: expErr } = await supabase.from("expenses").insert({
+    group_id: groupId,
+    paid_by: user.id,
+    amount_cents: totalCents,
+    description: `${description} [Pending]`,
+    created_by: user.id,
+    status: "pending",
+  });
+
+  if (expErr) {
+    return { error: expErr.message };
+  }
+
+  revalidatePath(`/protected/groups/${groupId}`);
+  revalidatePath("/protected/history");
+  return { success: true };
+}
+
+export async function settleDebt(expenseId: string, debtorUserId: string, groupId: string): Promise<{ success?: boolean; error?: string }> {
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return { error: "Authentication required" };
+  }
+
+  const { data: expense, error: expErr } = await supabase
+    .from("expenses")
+    .select("*")
+    .eq("id", expenseId)
+    .single();
+
+  if (expErr || !expense) {
+    return { error: "Expense not found" };
+  }
+
+  const { data: members } = await supabase
+    .from("group_members")
+    .select("user_id, wallet_balance_cents")
+    .eq("group_id", groupId);
+
+  const memberList = members ?? [];
+  const shareCents = Math.round(expense.amount_cents / memberList.length);
+
+  const debtorMember = memberList.find((m) => m.user_id === debtorUserId);
+  const payerMember = memberList.find((m) => m.user_id === expense.paid_by);
+
+  if (!debtorMember || !payerMember) {
+    return { error: "Member records not found" };
+  }
+
+  const debtorBalance = debtorMember.wallet_balance_cents ?? 0;
+  if (debtorBalance < shareCents) {
+    return { error: "Insufficient funds in debtor's wallet to settle" };
+  }
+
+  await supabase
+    .from("group_members")
+    .update({ wallet_balance_cents: debtorBalance - shareCents })
+    .eq("group_id", groupId)
+    .eq("user_id", debtorUserId);
+
+  const payerBalance = payerMember.wallet_balance_cents ?? 0;
+  await supabase
+    .from("group_members")
+    .update({ wallet_balance_cents: payerBalance + shareCents })
+    .eq("group_id", groupId)
+    .eq("user_id", expense.paid_by);
+
+  const cleanDesc = expense.description?.replace("[Pending]", "[Settled]") ?? "Expense [Settled]";
+  await supabase
+    .from("expenses")
+    .update({ status: "settled", description: cleanDesc })
+    .eq("id", expenseId);
+
+  revalidatePath(`/protected/groups/${groupId}`);
+  revalidatePath("/protected/history");
+  return { success: true };
+}
+
 export async function deleteExpense(formData: FormData): Promise<void> {
   const supabase = await createClient();
   const {
