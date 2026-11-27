@@ -5,9 +5,9 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { calculateSettlements } from "@/lib/settlements";
 import { AddExpenseForm } from "@/components/groups/add-expense-form";
-import { deleteExpense } from "@/app/protected/groups/actions";
+import { deleteExpense, addFunds } from "@/app/protected/groups/actions";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Users, ArrowLeft, Receipt } from "lucide-react";
+import { Users, ArrowLeft, Receipt, Wallet } from "lucide-react";
 
 export default async function GroupDetailPage({
   params,
@@ -38,7 +38,7 @@ export default async function GroupDetailPage({
 
   const { data: members } = await supabase
     .from("group_members")
-    .select("*")
+    .select("user_id, display_name, wallet_balance_cents")
     .eq("group_id", id);
 
   const { data: expenses } = await supabase
@@ -50,6 +50,7 @@ export default async function GroupDetailPage({
   const memberList = (members ?? []) as {
     user_id: string;
     display_name: string;
+    wallet_balance_cents?: number;
   }[];
   const expenseList = (expenses ?? []) as {
     id: string;
@@ -63,6 +64,19 @@ export default async function GroupDetailPage({
   const transfers = calculateSettlements(memberList, expenseList);
 
   const formatAmount = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+
+  const formatINR = (cents: number) => {
+    const value = (cents / 100).toFixed(2);
+    const trimmed = value.includes(".") ? value.replace(/\.?0+$/, "") : value;
+    return `₹${Number(trimmed).toLocaleString("en-IN")}`;
+  };
+
+  const totalGroupWalletCents = memberList.reduce(
+    (sum, m) => sum + (m.wallet_balance_cents ?? 0),
+    0,
+  );
+  const currentUserMember = memberList.find((m) => m.user_id === user.id);
+  const currentUserWalletCents = currentUserMember?.wallet_balance_cents ?? 0;
 
   const getDisplayName = (userId: string) =>
     memberList.find((member) => member.user_id === userId)?.display_name ??
@@ -86,6 +100,42 @@ export default async function GroupDetailPage({
           </span>
         </p>
       </div>
+
+      <Card className="border-primary/50 bg-primary/5">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Wallet className="w-5 h-5 text-primary" /> Group Wallet
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <div className="flex justify-between items-baseline">
+            <span className="text-sm text-muted-foreground">Total Group Balance</span>
+            <span className="text-2xl font-bold">{formatINR(totalGroupWalletCents)}</span>
+          </div>
+          <div className="flex justify-between items-baseline border-t border-border pt-3">
+            <span className="text-sm text-muted-foreground">Your Balance</span>
+            <span className="text-lg font-semibold">{formatINR(currentUserWalletCents)}</span>
+          </div>
+          <form action={addFunds} className="flex gap-2 pt-2 border-t border-border">
+            <input type="hidden" name="group_id" value={id} />
+            <input
+              type="number"
+              name="amount"
+              min="1"
+              step="0.01"
+              placeholder="Amount in ₹"
+              required
+              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+            />
+            <button
+              type="submit"
+              className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow hover:bg-primary/90 shrink-0"
+            >
+              Add Funds
+            </button>
+          </form>
+        </CardContent>
+      </Card>
 
       <div className="grid md:grid-cols-2 gap-6 items-start">
         <Card>

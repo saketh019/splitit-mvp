@@ -162,6 +162,59 @@ export async function addExpense(
   return { success: true, error: null };
 }
 
+export async function addFunds(formData: FormData): Promise<void> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return;
+  }
+
+  const groupId = formData.get("group_id")?.toString().trim();
+  const amountStr = formData.get("amount")?.toString().trim();
+
+  if (!groupId || !amountStr) {
+    return;
+  }
+
+  const amountFloat = parseFloat(amountStr);
+  if (isNaN(amountFloat) || amountFloat <= 0) {
+    return;
+  }
+
+  const amountCents = Math.round(amountFloat * 100);
+
+  const { data: memberData, error: memberFetchError } = await supabase
+    .from("group_members")
+    .select("wallet_balance_cents")
+    .eq("group_id", groupId)
+    .eq("user_id", user.id)
+    .single();
+
+  if (memberFetchError || !memberData) {
+    return;
+  }
+
+  const currentBalance = memberData.wallet_balance_cents ?? 0;
+  const newBalance = currentBalance + amountCents;
+
+  const { error: updateError } = await supabase
+    .from("group_members")
+    .update({ wallet_balance_cents: newBalance })
+    .eq("group_id", groupId)
+    .eq("user_id", user.id);
+
+  if (updateError) {
+    console.error(updateError);
+    return;
+  }
+
+  revalidatePath(`/protected/groups/${groupId}`);
+}
+
 export async function deleteExpense(formData: FormData) {
   const supabase = await createClient();
   const {
