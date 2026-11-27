@@ -215,7 +215,56 @@ export async function addFunds(formData: FormData): Promise<void> {
   revalidatePath(`/protected/groups/${groupId}`);
 }
 
-export async function deleteExpense(formData: FormData) {
+export async function deductFunds(
+  groupId: string,
+  amountCents: number,
+): Promise<{ success?: boolean; error?: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return { error: "Authentication required" };
+  }
+
+  if (!groupId || amountCents <= 0) {
+    return { error: "Invalid group or amount" };
+  }
+
+  const { data: memberData, error: memberFetchError } = await supabase
+    .from("group_members")
+    .select("wallet_balance_cents")
+    .eq("group_id", groupId)
+    .eq("user_id", user.id)
+    .single();
+
+  if (memberFetchError || !memberData) {
+    return { error: "Group membership not found" };
+  }
+
+  const currentBalance = memberData.wallet_balance_cents ?? 0;
+  if (currentBalance < amountCents) {
+    return { error: "Insufficient funds in your wallet" };
+  }
+
+  const newBalance = currentBalance - amountCents;
+
+  const { error: updateError } = await supabase
+    .from("group_members")
+    .update({ wallet_balance_cents: newBalance })
+    .eq("group_id", groupId)
+    .eq("user_id", user.id);
+
+  if (updateError) {
+    return { error: updateError.message };
+  }
+
+  revalidatePath(`/protected/groups/${groupId}`);
+  return { success: true };
+}
+export async function deleteExpense(formData: FormData): Promise<void> {
   const supabase = await createClient();
   const {
     data: { user },

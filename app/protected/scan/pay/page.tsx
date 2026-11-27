@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { deductFunds } from "@/app/protected/groups/actions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -24,12 +26,14 @@ function Toggle({ label, value, onChange }: { label: string; value: boolean; onC
 }
 
 export default function ScanPayPage() {
+  const router = useRouter();
   const [groups, setGroups] = useState<{ id: string; name: string }[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string>("");
   const [members, setMembers] = useState<Member[]>([]);
   const [totalAmount, setTotalAmount] = useState<string>("");
   const [settleNow, setSettleNow] = useState<boolean>(true);
   const [evenSplit, setEvenSplit] = useState<boolean>(false);
+  const [balanceInfo, setBalanceInfo] = useState<string | null>(null);
 
   useEffect(() => {
     const fetchGroups = async () => {
@@ -86,6 +90,26 @@ export default function ScanPayPage() {
         itemAmount: "",
       })),
     );
+    setBalanceInfo(null);
+  };
+
+  const handleCheckBalance = async () => {
+    if (!selectedGroupId) return;
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+
+    const { data: membersData } = await supabase
+      .from("group_members")
+      .select("user_id, wallet_balance_cents")
+      .eq("group_id", selectedGroupId);
+
+    const list = membersData ?? [];
+    const totalGroupCents = list.reduce((sum, m) => sum + (m.wallet_balance_cents ?? 0), 0);
+    const userRecord = list.find((m) => m.user_id === user.id);
+    const userCents = userRecord?.wallet_balance_cents ?? 0;
+
+    setBalanceInfo(`Group Balance: ${formatINR(totalGroupCents)} | Your Balance: ${formatINR(userCents)}`);
   };
 
   const totalCents = Math.round((parseFloat(totalAmount) || 0) * 100);
@@ -106,11 +130,23 @@ export default function ScanPayPage() {
     return `₹${trimmed}`;
   };
 
-  const handleAction = () => {
+  const handleAction = async () => {
+    if (totalCents <= 0) {
+      alert("Please enter a valid amount");
+      return;
+    }
+
     if (settleNow) {
-      alert(`Payment successful! ${formatINR(totalCents)} deducted from Group Wallet`);
+      const res = await deductFunds(selectedGroupId, totalCents);
+      if (res.error) {
+        alert(res.error);
+        return;
+      }
+      alert(`Payment successful! ${formatINR(totalCents)} deducted from your wallet.`);
+      router.push("/protected");
     } else {
       alert("Expense saved! Balances updated.");
+      router.push("/protected");
     }
   };
 
@@ -120,9 +156,14 @@ export default function ScanPayPage() {
     <div className="flex-1 w-full flex flex-col gap-6">
       <Card>
         <CardHeader>
-          <CardTitle>Group</CardTitle>
+          <CardTitle className="flex items-center justify-between">
+            <span>Group</span>
+            <Button variant="outline" size="sm" type="button" onClick={handleCheckBalance}>
+              Check Balance
+            </Button>
+          </CardTitle>
         </CardHeader>
-        <CardContent>
+        <CardContent className="flex flex-col gap-3">
           <select
             value={selectedGroupId}
             onChange={(e) => handleGroupChange(e.target.value)}
@@ -134,6 +175,11 @@ export default function ScanPayPage() {
               </option>
             ))}
           </select>
+          {balanceInfo && (
+            <p className="text-xs font-medium text-primary bg-primary/10 p-2 rounded-md">
+              {balanceInfo}
+            </p>
+          )}
         </CardContent>
       </Card>
 
